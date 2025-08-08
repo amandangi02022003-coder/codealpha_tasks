@@ -1,0 +1,162 @@
+ core/models.py
+from django.db import models
+ from django.contrib.auth.models import User
+ class Profile(models.Model):
+ user = models.OneToOneField(User, on_delete=models.CASCADE)
+ bio = models.TextField(blank=True)
+ avatar = models.ImageField(upload_to='avatars/', blank=True, null=True)
+ following = models.ManyToManyField('self', symmetrical=False,
+related_name='followers', blank=True)
+ def __str__(self):
+ return self.user.username
+ class Post(models.Model):
+ author = models.ForeignKey(User, on_delete=models.CASCADE)
+ content = models.TextField()
+ image = models.ImageField(upload_to='posts/', blank=True, null=True)
+ created_at = models.DateTimeField(auto_now_add=True)
+ likes = models.ManyToManyField(User, related_name='liked_posts',
+ blank=True)
+ def __str__(self):
+ return f"Post {self.id} by {self.author.username}"
+ class Comment(models.Model):
+ post = models.ForeignKey(Post, on_delete=models.CASCADE,
+ related_name='comments')
+ author = models.ForeignKey(User, on_delete=models.CASCADE)
+ text = models.TextField()
+ created_at = models.DateTimeField(auto_now_add=True)
+ def __str__(self):
+ return f"Comment by {self.author.username}"
+
+core/forms.py
+ from django import forms
+ from .models import Post, Comment
+ class PostForm(forms.ModelForm):
+ class Meta:
+ model = Post
+ fields = ['content', 'image']
+ class CommentForm(forms.ModelForm):
+ class Meta:
+ model = Comment
+ fields = ['text']
+ core/views.py
+ from django.shortcuts import render, redirect, get_object_or_404
+ from django.contrib.auth.decorators import login_required
+ from .models import Profile, Post, Comment
+ from .forms import PostForm, CommentForm
+ from django.contrib.auth.models import User
+@login_required
+ def feed(request):
+ posts = Post.objects.all().order_by('-created_at')
+ form = PostForm()
+ if request.method == 'POST':
+ form = PostForm(request.POST, request.FILES)
+ if form.is_valid():
+ post = form.save(commit=False)
+ post.author = request.user
+ post.save()
+ return redirect('core:feed')
+ return render(request, 'core/feed.html', {'posts': posts, 'form': form})
+
+ @login_required
+
+ def post_detail(request, post_id):
+ post = get_object_or_404(Post, id=post_id)
+ comments = post.comments.all()
+ comment_form = CommentForm()
+ if request.method == 'POST':
+ comment_form = CommentForm(request.POST)
+ if comment_form.is_valid():
+ comment = comment_form.save(commit=False)
+ comment.author = request.user
+ comment.post = post
+ comment.save()
+ return redirect('core:post_detail', post_id=post_id)
+ return render(request, 'core/post_detail.html', {'post': post,
+ 'comments': comments, 'comment_form': comment_form})
+ @login_required
+ def like_post(request, post_id):
+ post = get_object_or_404(Post, id=post_id)
+ if request.user in post.likes.all():
+ post.likes.remove(request.user)
+ else:
+ post.likes.add(request.user)
+ return redirect('core:feed')
+ @login_required
+ def profile_view(request, username):
+ user_obj = get_object_or_404(User, username=username)
+ profile = user_obj.profile
+ posts = Post.objects.filter(author=user_obj)
+ return render(request, 'core/profile.html', {'profile': profile, 'posts':
+ posts})
+ @login_required
+ def follow_user(request, username):
+ target_user = get_object_or_404(User, username=username)
+ if request.user.profile != target_user.profile:
+if target_user.profile in request.user.profile.following.all():
+ request.user.profile.following.remove(target_user.profile)
+ else:
+ request.user.profile.following.add(target_user.profile)
+ return redirect('core:profile', username=username)
+
+ core/urls.py
+
+ from django.urls import path
+ from . import views
+ app_name = 'core'
+ urlpatterns = [
+ path('', views.feed, name='feed'),
+ path('post/<int:post_id>/', views.post_detail, name='post_detail'),
+ path('like/<int:post_id>/', views.like_post, name='like_post'),
+ path('profile/<str:username>/', views.profile_view, name='profile'),
+ path('follow/<str:username>/', views.follow_user, name='follow_user'),
+ ]
+
+
+ socialmedia/urls.py
+
+
+ from django.contrib import admin
+ from django.urls import path, include
+ from django.conf import settings
+ from django.conf.urls.static import static
+ urlpatterns = [
+ path('admin/', admin.site.urls),
+ path('', include('core.urls', namespace='core')),
+ path('accounts/', include('django.contrib.auth.urls')),
+ ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+ templates/core/base.html
+
+ <!doctype html>
+ <html>
+ <head>
+ <meta charset="utf-8">
+ <title>{% block title %}Social{% endblock %}</title>
+ <link rel="stylesheet" href="{% static 'core/css/styles.css' %}">
+ </head>
+ <body>
+ <nav>
+ <a href="{% url 'core:feed' %}">Feed</a>
+    {% if user.is_authenticated %}
+ <a href="{% url 'core:profile' user.username %}">{{ user.username }}</
+ a>
+ <a href="{% url 'logout' %}">Logout</a>
+    {% else %}
+ <a href="{% url 'login' %}">Login</a>
+    {% endif %}
+ </nav>
+  {% block content %}{% endblock %}
+ </body>
+ </html>
+
+ Setup
+ python-m venv venv
+ source venv/bin/activate
+ pip install-r requirements.txt
+ python manage.py makemigrations
+ python manage.py migrate
+ python manage.py createsuperuser
+ python manage.py runserver
+
+
+ 
